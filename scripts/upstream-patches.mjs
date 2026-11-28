@@ -1067,6 +1067,170 @@ const MASKING_SPAN_REPORT = [
 ]
 
 /**
+ * Macro argument text is not ordinary formatter whitespace. Keep the entire
+ * parenthesised span as one unbreakable source slice, including existing gaps
+ * and line breaks. The parser already combines masking arguments into tokens;
+ * count only separator tokens, not parentheses inside strings or those masks.
+ * An unfinished call is preserved through the last token in its statement.
+ * The model is attached to the statement so the printer can read exact gaps.
+ */
+const MACRO_UNFINISHED_CALL = [
+  `      const node = tokens[i];\n      let parent = parents.length ? parents[parents.length - 1] : root;`,
+  `      let node = tokens[i];
+      // A definition's parameter list is macro-time text, not code for the
+      // statement splitter or the keyword-casing pass. Capture it before either
+      // sees semicolons or nested macro calls.
+      if (node.type === "sep" && node.text === "(" &&
+          /^%macro$/i.test(currentStatement?.children[0]?.text ?? "")) {
+        let depth = 1;
+        let j = i + 1;
+        for (; j < tokens.length && depth > 0; j++) {
+          if (tokens[j].type !== "sep") continue;
+          if (tokens[j].text === "(") depth++;
+          else if (tokens[j].text === ")") depth--;
+        }
+        const end = tokens[j - 1].end;
+        onMaskSpan?.(node.start, end);
+        node = { ...node, text: model.getText({ start: node.start, end }), end };
+        tokens.splice(i, j - i, node);
+      }
+      // A dynamic macro name - %&name or %foo&suffix. - reaches the parser as
+      // several tokens, so the printer's macro-argument slice never matches it
+      // and the fill printer reflows the argument list as ordinary code. The
+      // argument span is captured into the open parenthesis in place, which
+      // keeps the statement's already-pushed children untouched.
+      if (node.type === "sep" && node.text === "(") {
+        let name = i - 1;
+        while (name >= 0 && isComment(tokens[name])) name--;
+        // Only a contiguous percent-led name can be a dynamic macro call;
+        // ordinary &dataset.(options) must remain SAS code.
+        let start = name;
+        while (start > 0 && isSamePosition(tokens[start - 1].end, tokens[start].start) &&
+          !(tokens[start - 1].type === "sep" && tokens[start - 1].text !== "%" && tokens[start - 1].text !== "&")) start--;
+        const dynamic = name >= 0 && tokens[name].type !== "macro-ref" &&
+          /^%/.test(tokens[start].text) &&
+          tokens.slice(start, name + 1).some((t) => t.type === "sep" && t.text === "&");
+        if (dynamic) {
+          let depth = 1;
+          let j = i + 1;
+          for (; j < tokens.length && depth > 0; j++) {
+            if (tokens[j].type !== "sep") continue;
+            if (tokens[j].text === "(") depth++;
+            else if (tokens[j].text === ")") depth--;
+          }
+          if (depth === 0) {
+            const end = tokens[j - 1].end;
+            onMaskSpan?.(node.start, end);
+            node = { ...node, text: model.getText({ start: node.start, end }), end };
+            tokens.splice(i, j - i, node);
+          }
+        }
+      }
+      // An unfinished macro invocation owns the remaining input, including
+      // semicolons. Do not let statement splitting reflow its argument.
+      if (node.type === "macro-ref") {
+        let open = i + 1;
+        while (open < tokens.length && isComment(tokens[open])) open++;
+        if (tokens[open]?.type === "sep" && tokens[open].text === "(") {
+          let depth = 1;
+          let j = open + 1;
+          for (; j < tokens.length && depth > 0; j++) {
+            if (tokens[j].type !== "sep") continue;
+            if (tokens[j].text === "(") depth++;
+            else if (tokens[j].text === ")") depth--;
+          }
+          if (depth === 0) onMaskSpan?.(tokens[open].start, tokens[j - 1].end);
+          const hasSemicolon = tokens.slice(open + 1, j).some(
+            (token) => token.type === "sep" && token.text === ";",
+          );
+          if (depth > 0 || hasSemicolon) {
+            let line = model.getLineCount() - 1;
+            if (line > 0 && model.getLine(line) === "") line--;
+            const end = depth > 0
+              ? { line, column: model.getLine(line).replace(/\\r?\\n$/, "").length }
+              : tokens[j - 1].end;
+            // An incomplete call can appear in a larger statement. Preserve the
+            // whole statement as raw data so the document printer keeps its EOF
+            // records instead of reflowing or stripping the argument.
+            const first: Token | undefined = currentStatement?.children[0];
+            const firstStart: { line: number; column: number } = depth > 0 && first?.start ? first.start : node.start;
+            const start: { line: number; column: number } = depth > 0 &&
+              model.getLine(firstStart.line).slice(0, firstStart.column).trim() === ""
+              ? { line: firstStart.line, column: 0 } : firstStart;
+            if (depth > 0 && currentStatement) currentStatement.children = [];
+            node = { ...node, ...(depth > 0 ? { type: "raw-data", start } : {}), text: model.getText({ start, end }), end };
+            tokens.splice(i, depth > 0 ? tokens.length - i : j - i, node);
+          }
+        }
+      }
+      let parent = parents.length ? parents[parents.length - 1] : root;`
+]
+
+const MACRO_ARGUMENT_MODEL_FIELD = [
+  `  name: string;\n  children: Token[];`,
+  `  name: string;\n  children: Token[];\n  sourceModel?: Model;`
+]
+const MACRO_ARGUMENT_MODEL = [
+  `          name: node.text,\n          children: [],`,
+  `          name: node.text,\n          children: [],\n          sourceModel: model,`
+]
+// Keep the macro declaration keyword and name together even when a verbatim
+// parameter list is wider than the configured line length.
+const MACRO_HEADER_JOIN = [
+  `              if (
+                typeof pre[pre.length - 1] === "string" &&
+                isSamePosition(token.start, preToken.end)
+              ) {
+                // do not break if no whitespace
+                pre[pre.length - 1] += token.text;`,
+  `              const macroName = /^%macro$/i.test(first.text) &&
+                others.slice(0, index).every((part) => isComment(part) && !/[\\r\\n]/.test(part.text)) &&
+                (!isComment(token) || !/[\\r\\n]/.test(token.text));
+              if (
+                typeof pre[pre.length - 1] === "string" &&
+                (isSamePosition(token.start, preToken.end) || macroName)
+              ) {
+                // do not break if no whitespace, or between %macro and its name
+                pre[pre.length - 1] += (macroName && !isSamePosition(token.start, preToken.end) ? " " : "") + token.text;`
+]
+
+const MACRO_ARGUMENT_PRINTER = [
+  `  const [first, ...others] = node.children;`,
+  `  // Keep macro call arguments as source text, not breakable fill separators.
+  // Keep the control-flow exclusions in sync with src/format.starFallback.ts.
+  const children: Token[] = [];
+  for (let i = 0; i < node.children.length; i++) {
+    const token = node.children[i];
+    let prior = i - 1;
+    while (prior >= 0 && isComment(node.children[prior])) prior--;
+    const previous = node.children[prior];
+    if (node.sourceModel && token.type === "sep" && token.text === "(" &&
+        previous && (((previous.type === "macro-ref" || previous.type === "macro-keyword") &&
+        /^%[a-z_][a-z0-9_]*$/i.test(previous.text) &&
+        !/^%(if|do|until|while|put)$/i.test(previous.text)) ||
+        /^%macro$/i.test(node.children[0]?.text) && prior > 0)) {
+      let depth = 1;
+      let end = i;
+      while (end + 1 < node.children.length && depth > 0) {
+        const next = node.children[++end];
+        if (next.type === "sep" && next.text === "(") depth++;
+        if (next.type === "sep" && next.text === ")") depth--;
+      }
+      const last = node.children[end];
+      children.push({
+        ...token,
+        text: node.sourceModel.getText({ start: token.start, end: last.end }),
+        end: last.end,
+      });
+      i = end;
+    } else {
+      children.push(token);
+    }
+  }
+  const [first, ...others] = children;`
+]
+
+/**
  * Every patch, with the file it applies to, relative to `.upstream/server`.
  *
  * `applied` is the marker that says the file already carries the patch. It has
@@ -1277,6 +1441,36 @@ const PATCHES = [
     name: 'a verbatim statement before a block does not duplicate its gap',
     replace: VERBATIM_BEFORE_BLOCK,
     applied: 'const nextStartsBlock = nextBlock &&'
+  },
+  {
+    file: 'server/src/sas/formatter/parser.ts',
+    name: 'an unfinished macro call retains its remaining argument',
+    replace: MACRO_UNFINISHED_CALL,
+    applied: '// An unfinished macro invocation owns the remaining input, including'
+  },
+  {
+    file: 'server/src/sas/formatter/parser.ts',
+    name: 'carry the model for macro argument source slices',
+    replace: MACRO_ARGUMENT_MODEL_FIELD,
+    applied: '  sourceModel?: Model;'
+  },
+  {
+    file: 'server/src/sas/formatter/parser.ts',
+    name: 'attach the model to parsed statements',
+    replace: MACRO_ARGUMENT_MODEL,
+    applied: '          sourceModel: model,'
+  },
+  {
+    file: 'server/src/sas/formatter/printer.ts',
+    name: 'keep macro declaration keyword and name on one line',
+    replace: MACRO_HEADER_JOIN,
+    applied: 'const macroName = /^%macro$/i.test(first.text)'
+  },
+  {
+    file: 'server/src/sas/formatter/printer.ts',
+    name: 'preserve macro argument whitespace',
+    replace: MACRO_ARGUMENT_PRINTER,
+    applied: '// Keep macro call arguments as source text, not breakable fill separators.'
   }
 ]
 
@@ -1295,6 +1489,14 @@ const upstreamRoot = () => join(root, '.upstream', 'server')
  */
 export const patchUpstream = () => {
   const base = upstreamRoot()
+  // Older cached trees may already contain the now-removed capture and would
+  // otherwise pass every idempotency marker, silently rebuilding unsafe code.
+  const parser = join(base, 'server/src/sas/formatter/parser.ts')
+  if (existsSync(parser) && readFileSync(parser, 'utf8').includes('ambiguousStandaloneEnd')) {
+    throw new Error(
+      'unsafe star capture in cached upstream parser; refresh the upstream source before building'
+    )
+  }
 
   for (const { file, name, replace, applied } of PATCHES) {
     const path = join(base, file)

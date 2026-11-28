@@ -105,6 +105,10 @@ It lexes with the same vocabulary the server does, so it needs that data tree on
 
 Keyword case is preserved unless you ask for a case: `keywordCase: 'upper' | 'lower'` rewrites the words the lexer marks as keywords - including `else`/`then` and the statements inside a procedure - and leaves strings, comments and identifiers alone. A name the lexer cannot tell from a keyword, such as a DATA step variable called `label`, is cased with it; that is inherent to matching words rather than parsing them, and SAS is case-insensitive about it.
 
+As a safety fallback, a buffer with a bare `*` in a parenthesised macro argument is returned **entirely unchanged**, including whitespace, line endings, data records and keyword casing. The formatter cannot reliably distinguish multiplication from comment-like macro text or locate the end of such an argument. Incomplete calls with dynamic macro names are also returned unchanged. A possible invocation inside a quote triggers the fallback if an earlier outside star was seen or the quote is inside a macro argument; a possible invocation inside a block comment does so if an earlier outside star was seen. The scanner does not determine whether an earlier star really begins a comment, so even a closed comment or ordinary multiplication can cause this fallback later in the buffer. The conservative lexical check is not a SAS parser and may leave otherwise safe buffers unformatted. A quoted or block-commented star alone does not trigger it. The data root is checked before this fallback, so an unavailable root still fails.
+
+The formatter also returns a buffer unchanged when a non-masking macro call's arguments, or nested parentheses inside a masking call, contain both a percent-marked parenthesis (`%(` or `%)`) and a semicolon. Token boundaries may be ambiguous in these cases, so the conservative check can leave safe buffers unformatted too.
+
 ## The language server
 
 Two builds ship, because the two consumers run in different places:
