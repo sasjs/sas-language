@@ -69,17 +69,19 @@ for (const [name, reprint] of [
     guardedOutput,
     `${name}: guarded second pass`
   )
-  const fixture = readFileSync('test/fixtures/run_functs_documentation.sas', 'utf8')
+  const fixture = readFileSync('test/fixtures/macro-phrases.sas', 'utf8')
   const output = await lintFormat(fixture, config, { reprint })
-  assert.notEqual(output, fixture, `${name}: toolbox file must format`)
+  assert.notEqual(output, fixture, `${name}: original fixture must format`)
   assert.ok(
-    output.includes('doc_author  = Paul Alexander Canals y Trocha\n'),
-    `${name}: toolbox argument`
+    output.includes(
+      'label = several small lanterns illuminate the winding path through the garden,\n'
+    ),
+    `${name}: original fixture argument`
   )
   assert.equal(
     await lintFormat(output, config, { reprint }),
     output,
-    `${name}: toolbox second pass`
+    `${name}: original fixture second pass`
   )
 }
 console.log('Node and browser reprint + lint pipeline: all cases pass')

@@ -57,7 +57,7 @@ test('server scope rebuilds for formatter test helpers and test files', async (t
     'test/casing-narrow.test.mjs',
     'test/casing-review-fixes.test.mjs',
     'test/issue42-review.test.mjs',
-    'test/fixtures/run_functs_documentation.expected.sas'
+    'test/fixtures/macro-phrases.expected.sas'
   ]) {
     assert.equal(await scopeFor(t, file), 'needed=true', file)
   }
