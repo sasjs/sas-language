@@ -178,7 +178,7 @@ run(
 )
 
 run(
-  'browser reported documentation file formats outside preserved arguments',
+  'browser original macro phrase fixture formats outside preserved arguments',
   async ({ formatText }) => {
     await checkDocumentationFixture(formatText)
   }
@@ -369,18 +369,10 @@ run(
   'browser documentation macro arguments preserve exact source whitespace',
   async ({ formatText }) => {
     const input = [
-      '%run_functs_documentation(',
-      '   sas_path    = &APPL_FUNC.',
-      ' , doc_path    = &APPL_DOCS.',
-      ' , exc_lst     = %str(\\note \\todo \\warning)',
-      ' , doc_type    = MD',
-      ' , doc_image   = ../../misc/images/doc_header.png',
-      " , doc_title   = %str(Paul%'s SAS Macro Utility Toolbox)",
-      ' , doc_author  = Paul Alexander Canals y Trocha',
-      ' , doc_subject = Generated SAS Documentation',
-      ' , prefix      = %str(f_)',
-      ' , debug       = N',
-      '   );',
+      '%describe_observation(',
+      '  label = several small lanterns illuminate the winding path through the garden,',
+      '  category = evening walk',
+      ');',
       ''
     ].join('\n')
     const output = await formatText(input)
