@@ -57,6 +57,7 @@ import { fileURLToPath } from 'node:url'
 
 import { applyEdits, documentFrom } from './textDocument.js'
 import { applyKeywordCase } from './format.keywordCase.js'
+import { hasAmbiguousMacroArgument } from './format.starFallback.js'
 
 import { Formatter, Model, ResLoader, SyntaxProvider } from 'upstream-formatter'
 
@@ -183,6 +184,9 @@ const assertDataRoot = (root: string) => {
  * Returns the input unchanged when the formatter produces no edit, which happens
  * for empty input and for a buffer the parser cannot make sense of. A caller
  * that needs to know which of those happened should compare the strings.
+ * A bare star in a parenthesised macro argument also triggers a conservative
+ * unchanged-buffer fallback, before formatting or keyword casing. The same
+ * applies to some marked-parenthesis and semicolon combinations; see README.
  *
  * `dataRoot` applies to this call: the loader's root is assigned before the
  * buffer is lexed and restored when the call ends, including when it throws.
@@ -202,6 +206,7 @@ export const formatText = (text: string, options: FormatOptions = {}): Promise<s
     dataRoot = root
     try {
       assertDataRoot(root)
+      if (hasAmbiguousMacroArgument(text)) return text
 
       const model = new Model(documentFrom(text))
       const syntaxProvider = new SyntaxProvider(model)

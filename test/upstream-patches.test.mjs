@@ -22,6 +22,7 @@ const anchor = `      quoting = preserveQuoting(quoting, currentStatement, model
  */
 const fixtureSource = [
   `  (model: Model, tokens: Token[], syntaxProvider: SyntaxProvider) => () => {`,
+  `      const node = tokens[i];\n      let parent = parents.length ? parents[parents.length - 1] : root;`,
   `export interface Statement {
   type: "statement";
   name: string;
@@ -33,8 +34,8 @@ const fixtureSource = [
         prevStatement = currentStatement;`,
   `            if (prevStatement.children.length === 1 && isComment(prevToken)) {
               // leading comment will be printed together with current statement`,
-  `      //#region --- Check for statement start
-      if (!currentStatement) {`,
+  `      //#region --- Check for statement start\n      if (!currentStatement) {`,
+  `          name: node.text,\n          children: [],`,
   `          if (lineGap > minGapToPreserve) {`,
   `  if (isComment(token)) {
     return current;
@@ -112,6 +113,18 @@ test('macro end patch is independent of the mend patch comment', async (t) => {
   const once = result
   patchUpstream()
   assert.equal(await readFile(parser, 'utf8'), once)
+})
+
+test('rejects stale parser with unsafe same-line star capture', async (t) => {
+  const { parser, patchUpstream } = await fixture(
+    t,
+    `${fixtureSource}\nlet ambiguousStandaloneEnd = false;`
+  )
+  assert.throws(() => patchUpstream(), /unsafe.*star.*parser/i)
+  assert.equal(
+    await readFile(parser, 'utf8'),
+    `${fixtureSource}\nlet ambiguousStandaloneEnd = false;`
+  )
 })
 
 test('upstream parser patch applies once and remains idempotent', async (t) => {

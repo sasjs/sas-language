@@ -45,6 +45,35 @@ const run = (name, fn, options = {}) =>
     await fn()
   })
 
+import { checkUnfinishedCallSource } from './unfinished-call-source-cases.mjs'
+run('unfinished call source preservation', async () => checkUnfinishedCallSource(formatText))
+
+import * as reviewRegressions from './review-regression-cases.mjs'
+for (const [name, check] of Object.entries(reviewRegressions)) {
+  run(`review ${name}`, async () => check(formatText))
+}
+
+import { checkMaskedParenthesisArgument } from './masked-parenthesis-argument-cases.mjs'
+run('masked parenthesis and semicolon preserve outer macro arguments', async () => {
+  await checkMaskedParenthesisArgument(formatText)
+})
+
+import { checkDocumentationFixture } from './documentation-fixture-cases.mjs'
+import { checkMacroAmbiguity } from './macro-ambiguity-cases.mjs'
+run('macro ambiguous source preserves text while formatting prefix', async () => {
+  await checkMacroAmbiguity(formatText)
+})
+
+import { checkMacroParameters } from './macro-parameters-cases.mjs'
+
+run('macro parameters remain exact across casing and semicolons', async () => {
+  await checkMacroParameters(formatText)
+})
+
+run('reported documentation file formats outside preserved arguments', async () => {
+  await checkDocumentationFixture(formatText)
+})
+
 import { checkUnsafeSuffix } from './issue48-adversarial-cases.mjs'
 
 run('mismatched masks preserve adversarial cards suffixes', async () => {
@@ -366,7 +395,7 @@ run('macro end inside an unfinished call is not split from its argument', async 
     '\n'
   )
   const output = await formatText(input)
-  assert.equal(output, '%macro f();\n  %do;\n  %other(a=foo %end;\n  bar) %end;\n%mend f;\n')
+  assert.equal(output, '%macro f();\n  %do;\n    %other(a=foo %end; bar)\n  %end;\n%mend f;\n')
   assert.equal(await formatText(output), output)
 })
 
@@ -525,6 +554,13 @@ run('keyword case does nothing unless it is asked for', async () => {
   assert.equal(await formatText(input, { keywordCase: 'preserve' }), await formatText(input))
 })
 
+run('ambiguous star still rejects a missing dataRoot', async () => {
+  await assert.rejects(
+    () => formatText('%foo(x=1*2);', { dataRoot: path.join(ROOT, 'no-such-tree') }),
+    /dataRoot/
+  )
+})
+
 run('a dataRoot belongs to its own call and is not left behind', async () => {
   // The loader's root is process-wide state, so this is the case that keeps a
   // caller from pinning it: a second tree is used for one call, then deleted, and
@@ -620,6 +656,125 @@ run('a missing data root fails with the path and the way out', async () => {
       return true
     }
   )
+})
+
+run('documentation macro arguments preserve exact source whitespace', async () => {
+  const input = [
+    '%run_functs_documentation(',
+    '   sas_path    = &APPL_FUNC.',
+    ' , doc_path    = &APPL_DOCS.',
+    ' , exc_lst     = %str(\\note \\todo \\warning)',
+    ' , doc_type    = MD',
+    ' , doc_image   = ../../misc/images/doc_header.png',
+    " , doc_title   = %str(Paul%'s SAS Macro Utility Toolbox)",
+    ' , doc_author  = Paul Alexander Canals y Trocha',
+    ' , doc_subject = Generated SAS Documentation',
+    ' , prefix      = %str(f_)',
+    ' , debug       = N',
+    '   );',
+    ''
+  ].join('\n')
+  const output = await formatText(input)
+  assert.equal(output, input)
+  assert.equal(await formatText(output), output)
+})
+
+run('macro arguments with intervening comments retain repeated spaces', async () => {
+  const input = '%foo /* note */ (a=one  two);\n'
+  assert.equal(await formatText(input), input)
+  assert.equal(await formatText(await formatText(input)), input)
+})
+
+run('incomplete macro call preserves the entire unfinished argument', async () => {
+  const input = '%foo(a=one  two; more   text\n'
+  assert.equal(await formatText(input), input)
+  assert.equal(await formatText(await formatText(input)), input)
+})
+
+run('unfinished nested macro call preserves trailing blank lines', async () => {
+  const input = '%let x=%foo(a=one  two\n\n\n'
+  const output = await formatText(input)
+  assert.equal(output, input)
+  assert.equal(await formatText(output), output)
+})
+
+run('unfinished macro call preserves trailing blank lines', async () => {
+  for (const eol of ['\n', '\r\n']) {
+    const input = `%foo(a=one  two${eol}  three${eol}${eol}${eol}`
+    const output = await formatText(input)
+    const expected = eol === '\r\n' ? input.slice(0, -2) + '\n' : input
+    assert.equal(output, expected)
+    assert.equal(await formatText(output), output)
+  }
+})
+
+run('macro defaults, dynamic calls and ambiguous comments preserve source text', async () => {
+  const cases = [
+    '%macro m(x=one  two, y=three   four);\n%mend m;\n',
+    '%macro m (x=one  two, y=%str(three   four));\n%mend m;\n',
+    '%macro /* note */ m(x=one  two);\n%mend m;\n',
+    '%&name(a=one  two);\n',
+    '%foo&suffix(a=one  two);\n',
+    '%foo&suffix.(a=one  two);\n',
+    '%foo(a=one * comment ) ;  more   text);\n',
+    '%foo(a=one\n * comment ) ;  more   text);\n'
+  ]
+  for (const input of cases) {
+    const output = await formatText(input)
+    assert.equal(output, input, input)
+    assert.equal(await formatText(output), output, input)
+  }
+})
+
+run('keyword casing does not change macro argument text', async () => {
+  for (const input of ['%foo(a=one %put x;  more   text);\n', '%foo(a=one data  two);\n']) {
+    const output = await formatText(input, { keywordCase: 'upper' })
+    assert.equal(output, input)
+    assert.equal(await formatText(output, { keywordCase: 'upper' }), output)
+  }
+})
+
+run('macro statement inside a call preserves exact argument text', async () => {
+  const input = '%foo(a=one %put x;  more   text);\n'
+  const output = await formatText(input)
+  assert.equal(output, input)
+  assert.equal(await formatText(output), output)
+})
+
+run('macro argument containing semicolon retains following whitespace', async () => {
+  const input = '%foo(a=one  two; more   text);\n'
+  assert.equal(await formatText(input), input)
+  assert.equal(await formatText(await formatText(input)), input)
+})
+
+run(
+  'nested, quoted and masked macro arguments preserve whitespace and are idempotent',
+  async () => {
+    const cases = [
+      '%foo(a=outer %bar( x  y )  z);\n',
+      '%foo(a="x  ) y", b=%str(a  b));\n',
+      '%foo(a=%str(x%)  y)   z, b="quoted  )  text");\n',
+      '%let x=%sysfunc(ifc(a  b,c d,e f));\n',
+      '%macro m();\n  %foo(\n a=one  two\n ,b=three\n );\n%mend m;\n',
+      '%foo(a=one  two\n  three\n',
+      `%foo(a=${'one  two '.repeat(20)});\n`
+    ]
+    for (const input of cases) {
+      const output = await formatText(input)
+      assert.equal(output, input, input)
+      assert.equal(await formatText(output), output, input)
+    }
+    const input = '%foo(a=one  two);\n%let x= 1;\n'
+    const output = await formatText(input)
+    assert.equal(output, '%foo(a=one  two);\n%let x=1;\n')
+    assert.equal(await formatText(output), output)
+  }
+)
+
+run('macro argument with comment and semicolon retains following whitespace', async () => {
+  const input = '%foo(a=one /* c */; more   text);\n'
+  assert.equal(await formatText(input), input)
+  assert.equal(await formatText(await formatText(input)), input)
 })
 
 run('standalone macro calls remain separate statements', async () => {

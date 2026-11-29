@@ -133,6 +133,57 @@ const run = (name, fn, options = {}) =>
     await fn(await fresh())
   })
 
+run(
+  'browser ambiguous star still rejects a missing dataRoot',
+  async ({ formatText }) => {
+    await assert.rejects(() => formatText('%foo(x=1*2);', { dataRoot: '/missing' }), /404/)
+  },
+  { refuse: 'pubsdata/procedures.json' }
+)
+
+import { checkUnfinishedCallSource } from './unfinished-call-source-cases.mjs'
+run('browser unfinished call source preservation', async ({ formatText }) =>
+  checkUnfinishedCallSource(formatText)
+)
+
+import * as reviewRegressions from './review-regression-cases.mjs'
+for (const [name, check] of Object.entries(reviewRegressions)) {
+  run(`browser review ${name}`, async ({ formatText }) => check(formatText))
+}
+
+import { checkMaskedParenthesisArgument } from './masked-parenthesis-argument-cases.mjs'
+run(
+  'browser masked parenthesis and semicolon preserve outer macro arguments',
+  async ({ formatText }) => {
+    await checkMaskedParenthesisArgument(formatText)
+  }
+)
+
+import { checkDocumentationFixture } from './documentation-fixture-cases.mjs'
+import { checkMacroAmbiguity } from './macro-ambiguity-cases.mjs'
+run(
+  'browser macro ambiguous source preserves text while formatting prefix',
+  async ({ formatText }) => {
+    await checkMacroAmbiguity(formatText)
+  }
+)
+
+import { checkMacroParameters } from './macro-parameters-cases.mjs'
+
+run(
+  'browser macro parameters remain exact across casing and semicolons',
+  async ({ formatText }) => {
+    await checkMacroParameters(formatText)
+  }
+)
+
+run(
+  'browser reported documentation file formats outside preserved arguments',
+  async ({ formatText }) => {
+    await checkDocumentationFixture(formatText)
+  }
+)
+
 import { checkUnsafeSuffix } from './issue48-adversarial-cases.mjs'
 
 run(
@@ -313,6 +364,149 @@ run('aligns macro end after a value through the browser entry', async ({ formatT
   const expected = '%macro f();\n  %do;\n    &value\n  %end;\n%mend f;\n'
   assert.equal(await formatText(input), expected)
 })
+
+run(
+  'browser documentation macro arguments preserve exact source whitespace',
+  async ({ formatText }) => {
+    const input = [
+      '%run_functs_documentation(',
+      '   sas_path    = &APPL_FUNC.',
+      ' , doc_path    = &APPL_DOCS.',
+      ' , exc_lst     = %str(\\note \\todo \\warning)',
+      ' , doc_type    = MD',
+      ' , doc_image   = ../../misc/images/doc_header.png',
+      " , doc_title   = %str(Paul%'s SAS Macro Utility Toolbox)",
+      ' , doc_author  = Paul Alexander Canals y Trocha',
+      ' , doc_subject = Generated SAS Documentation',
+      ' , prefix      = %str(f_)',
+      ' , debug       = N',
+      '   );',
+      ''
+    ].join('\n')
+    const output = await formatText(input)
+    assert.equal(output, input)
+    assert.equal(await formatText(output), output)
+  }
+)
+
+run(
+  'browser macro arguments with intervening comments retain repeated spaces',
+  async ({ formatText }) => {
+    const input = '%foo /* note */ (a=one  two);\n'
+    assert.equal(await formatText(input), input)
+    assert.equal(await formatText(await formatText(input)), input)
+  }
+)
+
+run(
+  'browser incomplete macro call preserves the entire unfinished argument',
+  async ({ formatText }) => {
+    const input = '%foo(a=one  two; more   text\n'
+    assert.equal(await formatText(input), input)
+    assert.equal(await formatText(await formatText(input)), input)
+  }
+)
+
+run(
+  'browser unfinished nested macro call preserves trailing blank lines',
+  async ({ formatText }) => {
+    const input = '%let x=%foo(a=one  two\n\n\n'
+    const output = await formatText(input)
+    assert.equal(output, input)
+    assert.equal(await formatText(output), output)
+  }
+)
+
+run('browser unfinished macro call preserves trailing blank lines', async ({ formatText }) => {
+  for (const eol of ['\n', '\r\n']) {
+    const input = `%foo(a=one  two${eol}  three${eol}${eol}${eol}`
+    const output = await formatText(input)
+    const expected = eol === '\r\n' ? input.slice(0, -2) + '\n' : input
+    assert.equal(output, expected)
+    assert.equal(await formatText(output), output)
+  }
+})
+
+run(
+  'browser macro defaults, dynamic calls and ambiguous comments preserve source text',
+  async ({ formatText }) => {
+    const cases = [
+      '%macro m(x=one  two, y=three   four);\n%mend m;\n',
+      '%macro m (x=one  two, y=%str(three   four));\n%mend m;\n',
+      '%macro /* note */ m(x=one  two);\n%mend m;\n',
+      '%&name(a=one  two);\n',
+      '%foo&suffix(a=one  two);\n',
+      '%foo&suffix.(a=one  two);\n',
+      '%foo(a=one * comment ) ;  more   text);\n',
+      '%foo(a=one\n * comment ) ;  more   text);\n'
+    ]
+    for (const input of cases) {
+      const output = await formatText(input)
+      assert.equal(output, input, input)
+      assert.equal(await formatText(output), output, input)
+    }
+  }
+)
+
+run('browser keyword casing does not change macro argument text', async ({ formatText }) => {
+  for (const input of ['%foo(a=one %put x;  more   text);\n', '%foo(a=one data  two);\n']) {
+    const output = await formatText(input, { keywordCase: 'upper' })
+    assert.equal(output, input)
+    assert.equal(await formatText(output, { keywordCase: 'upper' }), output)
+  }
+})
+
+run(
+  'browser macro statement inside a call preserves exact argument text',
+  async ({ formatText }) => {
+    const input = '%foo(a=one %put x;  more   text);\n'
+    const output = await formatText(input)
+    assert.equal(output, input)
+    assert.equal(await formatText(output), output)
+  }
+)
+
+run(
+  'browser macro argument containing semicolon retains following whitespace',
+  async ({ formatText }) => {
+    const input = '%foo(a=one  two; more   text);\n'
+    assert.equal(await formatText(input), input)
+    assert.equal(await formatText(await formatText(input)), input)
+  }
+)
+
+run(
+  'browser nested, quoted and masked macro arguments preserve whitespace',
+  async ({ formatText }) => {
+    const cases = [
+      '%foo(a=outer %bar( x  y )  z);\n',
+      '%foo(a="x  ) y", b=%str(a  b));\n',
+      '%foo(a=%str(x%)  y)   z, b="quoted  )  text");\n',
+      '%let x=%sysfunc(ifc(a  b,c d,e f));\n',
+      '%macro m();\n  %foo(\n a=one  two\n ,b=three\n );\n%mend m;\n',
+      '%foo(a=one  two\n  three\n',
+      `%foo(a=${'one  two '.repeat(20)});\n`
+    ]
+    for (const input of cases) {
+      const output = await formatText(input)
+      assert.equal(output, input, input)
+      assert.equal(await formatText(output), output, input)
+    }
+    const input = '%foo(a=one  two);\n%let x= 1;\n'
+    const output = await formatText(input)
+    assert.equal(output, '%foo(a=one  two);\n%let x=1;\n')
+    assert.equal(await formatText(output), output)
+  }
+)
+
+run(
+  'browser macro argument with comment and semicolon retains following whitespace',
+  async ({ formatText }) => {
+    const input = '%foo(a=one /* c */; more   text);\n'
+    assert.equal(await formatText(input), input)
+    assert.equal(await formatText(await formatText(input)), input)
+  }
+)
 
 run('formats standalone macro calls through the browser entry', async ({ formatText }) => {
   const input = '%first(a=(1))\n\n%second(b=2)\n%let x=1;\n'

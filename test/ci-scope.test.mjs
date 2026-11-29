@@ -56,10 +56,15 @@ test('server scope rebuilds for formatter test helpers and test files', async (t
     'test/cards-casing-cases.mjs',
     'test/casing-narrow.test.mjs',
     'test/casing-review-fixes.test.mjs',
-    'test/issue42-review.test.mjs'
+    'test/issue42-review.test.mjs',
+    'test/fixtures/run_functs_documentation.expected.sas'
   ]) {
     assert.equal(await scopeFor(t, file), 'needed=true', file)
   }
+})
+
+test('server scope rebuilds for the star fallback input', async (t) => {
+  assert.equal(await scopeFor(t, 'src/format.starFallback.ts'), 'needed=true')
 })
 
 test('server scope still rebuilds for an existing build input', async (t) => {

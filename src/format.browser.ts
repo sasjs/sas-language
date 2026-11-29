@@ -45,6 +45,7 @@
  */
 import { applyEdits, documentFrom } from './textDocument.js'
 import { applyKeywordCase } from './format.keywordCase.js'
+import { hasAmbiguousMacroArgument } from './format.starFallback.js'
 
 import { Formatter, Model, SyntaxProvider } from 'upstream-formatter'
 import { ResLoader } from 'browser-formatter-loader'
@@ -326,7 +327,10 @@ let queue: Promise<unknown> = Promise.resolve()
  * Nothing is fetched twice, and the cache lives for the life of the page.
  *
  * Returns the input unchanged when the printer produces no edit, which happens
- * for empty input and for a buffer the parser cannot make sense of.
+ * for empty input and for a buffer the parser cannot make sense of. A bare star
+ * in a parenthesised macro argument also triggers a conservative unchanged-buffer
+ * fallback, before formatting or keyword casing. The same applies to some
+ * marked-parenthesis and semicolon combinations; see README.
  *
  * Throws when the data root does not answer, naming the file and the status: a
  * formatter that returned the buffer unchanged in that case would look like it
@@ -361,6 +365,7 @@ const formatNow = async (text: string, options: FormatOptions): Promise<string> 
 
   try {
     await Promise.all(CORE.map((path) => fetchInto(root, path, timeoutMs)))
+    if (hasAmbiguousMacroArgument(text)) return text
 
     const layout = {
       tabWidth: options.tabWidth ?? 2,
